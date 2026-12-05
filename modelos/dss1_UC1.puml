@@ -1,0 +1,68 @@
+@startuml
+title DSS 1 · Solicitar insumos (creación de objetos)
+skinparam style strictuml
+skinparam sequenceMessageAlign left
+hide footbox
+
+participant "__:RecolectApp__" as App
+collections "__:Beneficiario__" as Bs
+participant "__b:Beneficiario__" as B
+collections "__:Donante__" as Ds
+participant "__d:Donante__" as D
+participant "__i:Insumo__" as I
+participant "__s:Solicitud__" as S
+participant "__det:DetalleSolicitud__" as Det
+
+[-> App : confirmarSolicitud(idBeneficiario, idDonante, items)
+activate App
+
+loop para cada beneficiario registrado, hasta encontrar el buscado
+  App -> Bs : siguiente()
+  Bs --> App : b
+  App -> B : idUsuario()
+  B --> App : id
+end
+note right of App : se queda con el b cuyo idUsuario es idBeneficiario
+
+loop para cada donante registrado, hasta encontrar el buscado
+  App -> Ds : siguiente()
+  Ds --> App : d
+  App -> D : idUsuario()
+  D --> App : id
+end
+note right of App : se queda con el d cuyo idUsuario es idDonante
+
+loop para cada item (idInsumo, cantidad) de items
+  App -> D : insumoSolicitable(idInsumo, cantidad)
+  activate D
+  D -> I : admite(cantidad)
+  I --> D : res
+  D --> App : i, res
+  deactivate D
+end
+note right of D : d busca entre sus insumos el de código idInsumo\n(loop, igual que la ubicación de b).\nres: válida | cantidadInvalida | sinStock
+
+alt todos los res válidos
+  note right of App : pares = los (i, cantidad) de cada item validado
+  App -> B : realizarSolicitud(d, pares)
+  activate B
+  create S
+  B -> S : crear(d, pares)
+  activate S
+  loop para cada (i, cantidad) de pares
+    create Det
+    S -> Det : crear(i, cantidad)
+  end
+  note over S, Det : s inicia con estado = pendiente,\nfechaSolicitud = hoy y fechaExpiracion = hoy + vigencia
+  deactivate S
+  B --> App : s
+  deactivate B
+  App ->] : notificarNuevaSolicitud(s)
+  [<-- App : s
+else algún res = cantidadInvalida
+  [<-- App : error cantidadInvalida
+else algún res = sinStock
+  [<-- App : error insumosSinStock(insumosAfectados)
+end
+deactivate App
+@enduml

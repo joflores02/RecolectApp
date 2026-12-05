@@ -1,0 +1,60 @@
+@startuml
+title DSS 2 · Consultar ofertas cercanas (consulta y cálculo)
+skinparam style strictuml
+skinparam sequenceMessageAlign left
+hide footbox
+
+participant "__:RecolectApp__" as App
+collections "__:Beneficiario__" as Bs
+participant "__b:Beneficiario__" as B
+collections "__:Donante__" as Ds
+participant "__d:Donante__" as D
+collections "__:Insumo__" as Is
+participant "__i:Insumo__" as I
+
+[-> App : consultarOfertasCercanas(idBeneficiario, tipoInsumo)
+activate App
+
+loop para cada beneficiario registrado, hasta encontrar el buscado
+  App -> Bs : siguiente()
+  Bs --> App : b
+  App -> B : idUsuario()
+  B --> App : id
+end
+note right of App : se queda con el b cuyo idUsuario es idBeneficiario
+
+App -> B : datosBusqueda()
+B --> App : lat, lon, radio
+
+loop para cada donante registrado
+  App -> Ds : siguiente()
+  Ds --> App : d
+
+  App -> D : estaDentroDeRadio(lat, lon, radio)
+  activate D
+  D -> D : distanciaA(lat, lon)
+  D --> D : km
+  note right of D : Haversine, R = 6371 km,\nentre sus coordenadas y (lat, lon).\ndentro = (km <= radio)
+  D --> App : dentro
+  deactivate D
+
+  opt dentro
+    App -> D : insumosOfertables(tipoInsumo)
+    activate D
+    loop para cada insumo de d
+      D -> Is : siguiente()
+      Is --> D : i
+      D -> I : esOfertable(tipoInsumo)
+      I --> D : ok
+    end
+    note right of D : se queda con los i cuyo ok es verdadero.\nesOfertable: cantidadDisponible > 0,\nestadoOferta activa y tipo coincide\n(o tipoInsumo no indicado)
+    D --> App : insumos
+    deactivate D
+    note right of App : agrega (d, insumos) a ofertas
+  end
+end
+
+note right of App : si ofertas queda vacía, la interfaz\ninforma que no hay ofertas en la zona
+[<-- App : ofertas
+deactivate App
+@enduml
