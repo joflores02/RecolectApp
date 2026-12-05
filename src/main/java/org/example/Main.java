@@ -33,6 +33,8 @@ public class Main {
         Map<Integer, Double> items = new LinkedHashMap<>();
         items.put(manzanas.idInsumo(), 4.0);
         items.put(arroz.idInsumo(), 2.0);
+        System.out.printf("Antes de solicitar: manzanas %s, arroz %s%n",
+                manzanas.consultarStock(), arroz.consultarStock());
         Solicitud solicitud = app.confirmarSolicitud(comedor.idUsuario(), mercado.idUsuario(), items);
         System.out.printf("Solicitud #%d %s. Expira el %s (%d horas de vigencia)%n",
                 solicitud.idSolicitud(), solicitud.estado(), solicitud.fechaExpiracion(),
@@ -47,10 +49,10 @@ public class Main {
             System.out.println("Solicitud inválida: " + error.getMessage());
         }
 
-        System.out.printf("Stock antes de aceptar: manzanas %s, arroz %s%n",
+        System.out.printf("Stock con solicitud pendiente: manzanas %s, arroz %s%n",
                 manzanas.consultarStock(), arroz.consultarStock());
         app.aceptarSolicitud(solicitud, mercado);
-        System.out.printf("Stock reservado: manzanas %s, arroz %s. Chat %s%n",
+        System.out.printf("Stock después de aceptar: manzanas %s, arroz %s. Chat %s%n",
                 manzanas.consultarStock(), arroz.consultarStock(), solicitud.estadoChat());
         solicitud.enviarMensaje(mercado, "Tenemos todo listo para el retiro.");
         solicitud.enviarMensaje(comedor, "Pasaremos mañana por la entrada principal.");
@@ -64,6 +66,11 @@ public class Main {
         System.out.printf("Solicitud %s el %s. Chat %s. Stock final: manzanas %s, arroz %s%n",
                 solicitud.estado(), coordinacion.fechaHoraEntrega(), solicitud.estadoChat(),
                 manzanas.consultarStock(), arroz.consultarStock());
+
+        Solicitud otra = app.confirmarSolicitud(comedor.idUsuario(), mercado.idUsuario(), Map.of(arroz.idInsumo(), 1.0));
+        System.out.println("Arroz disponible con la segunda reserva: " + arroz.consultarStock());
+        otra.cancelar(comedor);
+        System.out.println("Arroz disponible tras cancelar: " + arroz.consultarStock());
     }
 
     private static Donante crearDonante(String nombre, double latitud, double longitud) {

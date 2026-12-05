@@ -10,6 +10,9 @@ public class Insumo {
     private String nombre;
     private String tipo;
     private double cantidadDisponible;
+    // El saldo visible es double; el inventario exacto permite deshacer reservas sin perder decimales.
+    private BigDecimal inventario;
+    private BigDecimal reservado = BigDecimal.ZERO;
     private String unidadMedida;
     private final LocalDateTime fechaPublicacion;
     private EstadoOferta estadoOferta;
@@ -29,6 +32,11 @@ public class Insumo {
         if (!Double.isFinite(cantidad) || cantidad < 0) {
             throw new IllegalArgumentException("El stock debe ser finito y no negativo");
         }
+        BigDecimal nuevoInventario = BigDecimal.valueOf(cantidad).add(reservado);
+        if (nuevoInventario.compareTo(BigDecimal.valueOf(Double.MAX_VALUE)) > 0) {
+            throw new IllegalArgumentException("El inventario con sus reservas supera el máximo");
+        }
+        inventario = nuevoInventario;
         this.nombre = nombre.strip();
         this.tipo = tipo.strip();
         cantidadDisponible = cantidad;
@@ -59,8 +67,12 @@ public class Insumo {
         if (resultado != ResultadoItem.VALIDA) {
             throw new IllegalStateException("Insumo " + idInsumo + ": " + resultado);
         }
-        // Conserva los decimales de entrada y redondea hacia abajo si el saldo no es representable.
-        BigDecimal saldo = BigDecimal.valueOf(cantidadDisponible).subtract(BigDecimal.valueOf(cantidad));
+        reservado = reservado.add(BigDecimal.valueOf(cantidad));
+        actualizarDisponible();
+    }
+
+    private void actualizarDisponible() {
+        BigDecimal saldo = inventario.subtract(reservado);
         double aproximacion = saldo.doubleValue();
         cantidadDisponible = BigDecimal.valueOf(aproximacion).compareTo(saldo) > 0
                 ? Math.nextDown(aproximacion) : aproximacion;
@@ -70,12 +82,21 @@ public class Insumo {
         if (!cantidadValida(cantidad)) {
             throw new IllegalArgumentException("La cantidad a liberar debe ser finita y positiva");
         }
-        double total = BigDecimal.valueOf(cantidadDisponible)
-                .add(BigDecimal.valueOf(cantidad)).doubleValue();
-        if (!Double.isFinite(total)) {
-            throw new IllegalArgumentException("El stock resultante supera el rango permitido");
+        BigDecimal unidades = BigDecimal.valueOf(cantidad);
+        if (reservado.compareTo(unidades) < 0) {
+            throw new IllegalArgumentException("La cantidad supera la reserva");
         }
-        cantidadDisponible = total;
+        reservado = reservado.subtract(unidades);
+        actualizarDisponible();
+    }
+
+    void consolidarReserva(double cantidad) {
+        if (!cantidadValida(cantidad) || reservado.compareTo(BigDecimal.valueOf(cantidad)) < 0) {
+            throw new IllegalArgumentException("Cantidad a consolidar fuera de la reserva");
+        }
+        BigDecimal unidades = BigDecimal.valueOf(cantidad);
+        inventario = inventario.subtract(unidades);
+        reservado = reservado.subtract(unidades);
     }
 
     private static boolean cantidadValida(double cantidad) {

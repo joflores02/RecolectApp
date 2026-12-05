@@ -23,7 +23,7 @@ public class Solicitud {
     private Chat chat;
     private CoordinacionEntrega coordinacionEntrega;
     private final Clock reloj;
-    private boolean aceptando;
+    private boolean reservaActiva;
 
     Solicitud(Beneficiario b, Donante d, Map<Insumo, Double> pares) {
         this(b, d, pares, Clock.systemDefaultZone());
@@ -36,6 +36,7 @@ public class Solicitud {
         if (pares == null || pares.isEmpty()) {
             throw new IllegalArgumentException("La solicitud necesita al menos un insumo");
         }
+        donante.actualizarExpiraciones();
         List<DetalleSolicitud> seleccion = new ArrayList<>();
         for (Map.Entry<Insumo, Double> par : pares.entrySet()) {
             Insumo insumo = par.getKey();
@@ -52,14 +53,14 @@ public class Solicitud {
         fechaSolicitud = LocalDateTime.now(reloj);
         fechaExpiracion = fechaSolicitud.plusHours(HORAS_DE_VIGENCIA);
         estado = EstadoSolicitud.PENDIENTE;
+        reservarInsumos();
         beneficiario.registrarSolicitud(this);
         donante.registrarSolicitud(this);
     }
 
-    // Paso interno de aceptar: la transición se registra después de completar la reserva.
     void reservarInsumos() {
-        if (!aceptando) {
-            throw new IllegalStateException("Solo se puede reservar al aceptar una solicitud");
+        if (reservaActiva || estado != EstadoSolicitud.PENDIENTE) {
+            throw new IllegalStateException("La solicitud ya fue reservada");
         }
         detalles.forEach(DetalleSolicitud::comprobarDisponibilidad);
         int reservados = 0;
@@ -68,6 +69,7 @@ public class Solicitud {
                 detalle.reservar();
                 reservados++;
             }
+            reservaActiva = true;
         } catch (RuntimeException error) {
             for (int indice = reservados - 1; indice >= 0; indice--) {
                 detalles.get(indice).liberar();
@@ -80,11 +82,8 @@ public class Solicitud {
         exigirDonante(actor);
         LocalDateTime ahora = LocalDateTime.now(reloj);
         exigirPendienteVigente(ahora);
-        aceptando = true;
-        try {
-            reservarInsumos();
-        } finally {
-            aceptando = false;
+        if (!reservaActiva) {
+            throw new IllegalStateException("La solicitud carece de reserva");
         }
         fechaAceptacion = ahora;
         chat = new Chat();
@@ -94,7 +93,7 @@ public class Solicitud {
     void rechazar(Donante actor) {
         exigirDonante(actor);
         exigirPendienteVigente(LocalDateTime.now(reloj));
-        estado = EstadoSolicitud.RECHAZADA;
+        liberarReserva(EstadoSolicitud.RECHAZADA);
     }
 
     void cancelar(Beneficiario actor) {
@@ -102,19 +101,27 @@ public class Solicitud {
             throw new IllegalArgumentException("Solo el beneficiario de la solicitud puede cancelarla");
         }
         exigirPendienteVigente(LocalDateTime.now(reloj));
-        estado = EstadoSolicitud.CANCELADA;
+        liberarReserva(EstadoSolicitud.CANCELADA);
     }
 
     void expirar() {
         if (estado == EstadoSolicitud.PENDIENTE && !LocalDateTime.now(reloj).isBefore(fechaExpiracion)) {
-            estado = EstadoSolicitud.EXPIRADA;
+            liberarReserva(EstadoSolicitud.EXPIRADA);
         }
+    }
+
+    private void liberarReserva(EstadoSolicitud nuevoEstado) {
+        detalles.forEach(DetalleSolicitud::liberar);
+        reservaActiva = false;
+        estado = nuevoEstado;
     }
 
     void confirmarEntrega(Donante actor) {
         exigirDonante(actor);
         exigirAceptada();
         coordinacion().registrarEntrega(LocalDateTime.now(reloj));
+        detalles.forEach(DetalleSolicitud::consolidar);
+        reservaActiva = false;
         chat.cerrar();
         estado = EstadoSolicitud.ENTREGADA;
     }
@@ -151,7 +158,10 @@ public class Solicitud {
     }
 
     private void exigirPendienteVigente(LocalDateTime ahora) {
-        if (estado != EstadoSolicitud.PENDIENTE || !ahora.isBefore(fechaExpiracion)) {
+        if (estado == EstadoSolicitud.PENDIENTE && !ahora.isBefore(fechaExpiracion)) {
+            liberarReserva(EstadoSolicitud.EXPIRADA);
+        }
+        if (estado != EstadoSolicitud.PENDIENTE) {
             throw new IllegalStateException("Se requiere una solicitud pendiente y vigente");
         }
     }

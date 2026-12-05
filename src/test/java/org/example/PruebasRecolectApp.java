@@ -21,7 +21,7 @@ public class PruebasRecolectApp {
         Datos datos = new Datos();
         probarConsulta(datos);
         probarCreacion(datos);
-        probarStock(datos);
+        probarStock(new Datos());
         probarEstados(datos);
         probarChatYEntrega(datos);
         probarUsuarios(datos);
@@ -110,12 +110,12 @@ public class PruebasRecolectApp {
         verificar(d.notificaciones.eventos.size() == 1, "Sin avisos para solicitudes inválidas");
         verificar(d.beneficiario.solicitudesRealizadas().size() == 1 && d.donante.solicitudesRecibidas().size() == 1,
                 "Sin registros parciales");
-        verificar(d.arroz.consultarStock() == 50 && d.manzanas.consultarStock() == 50, "Pendiente sin reserva");
+        verificar(d.arroz.consultarStock() == 48 && d.manzanas.consultarStock() == 47, "Pendiente con reserva");
         falla(UnsupportedOperationException.class, () -> solicitud.detalles().clear());
         falla(UnsupportedOperationException.class, () -> d.beneficiario.solicitudesRealizadas().clear());
     }
 
-    private static void probarStock(Datos d) {
+    private static void probarStock(Datos d) throws ReflectiveOperationException {
         Insumo decimal = d.donante.publicarInsumo("Aceite", "Abarrotes", 0.3, "l");
         DetalleSolicitud detalle = new DetalleSolicitud(decimal, 0.2);
         detalle.reservar();
@@ -135,25 +135,86 @@ public class PruebasRecolectApp {
         enorme.reservarStock(1);
         verificar(enorme.consultarStock() < Double.MAX_VALUE, "La reserva reduce el stock aun con escalas dispares");
 
-        Insumo lentejas = d.donante.publicarInsumo("Lentejas", "Abarrotes", 6, "kg");
-        Map<Integer, Double> items = new LinkedHashMap<>();
-        items.put(d.arroz.idInsumo(), 1.0);
-        items.put(lentejas.idInsumo(), 6.0);
-        Solicitud primera = d.confirmar(Map.of(lentejas.idInsumo(), 6.0));
-        Solicitud segunda = d.confirmar(items);
+        enorme.liberarStock(1);
+        verificar(enorme.consultarStock() == Double.MAX_VALUE, "Restitución exacta con escalas dispares");
+        Insumo lote = d.donante.publicarInsumo("Lentejas", "Abarrotes", 10, "kg");
+        Map<Integer, Double> seis = Map.of(lote.idInsumo(), 6.0);
+        Solicitud primera = d.confirmar(seis);
+        verificar(primera.estado() == EstadoSolicitud.PENDIENTE && lote.consultarStock() == 4, "Reserva inicial");
         falla(IllegalStateException.class, primera::reservarInsumos);
-        verificar(primera.estado() == EstadoSolicitud.PENDIENTE && segunda.estado() == EstadoSolicitud.PENDIENTE
-                && lentejas.consultarStock() == 6, "Solicitudes pendientes por el mismo stock");
-        d.app.aceptarSolicitud(primera, d.donante);
-        falla(IllegalStateException.class, primera::reservarInsumos);
-        verificar(lentejas.consultarStock() == 0 && primera.estado() == EstadoSolicitud.ACEPTADA,
-                "Aceptación consume el stock disponible");
         int avisos = d.notificaciones.eventos.size();
-        falla(IllegalStateException.class, () -> d.app.aceptarSolicitud(segunda, d.donante));
-        verificar(segunda.estado() == EstadoSolicitud.PENDIENTE && segunda.estadoChat() == null
-                && d.arroz.consultarStock() == 50 && lentejas.consultarStock() == 0,
-                "Aceptación fallida sin reserva parcial");
-        verificar(d.notificaciones.eventos.size() == avisos, "Sin aviso ante falta de stock");
+        Map<Integer, Double> incompatibles = new LinkedHashMap<>();
+        incompatibles.put(d.arroz.idInsumo(), 1.0);
+        incompatibles.put(lote.idInsumo(), 5.0);
+        falla(IllegalArgumentException.class, () -> d.confirmar(incompatibles));
+        verificar(lote.consultarStock() == 4 && d.arroz.consultarStock() == 50
+                && d.notificaciones.eventos.size() == avisos
+                && d.donante.solicitudesRecibidas().equals(List.of(primera))
+                && d.beneficiario.solicitudesRealizadas().equals(List.of(primera)), "Creación incompatible atómica");
+        falla(IllegalArgumentException.class, () -> primera.cancelar(d.otroBeneficiario));
+        verificar(lote.consultarStock() == 4, "Usuario ajeno no libera stock");
+        d.app.aceptarSolicitud(primera, d.donante);
+        falla(IllegalStateException.class, () -> primera.aceptar(d.donante));
+        falla(IllegalStateException.class, () -> primera.cancelar(d.beneficiario));
+        falla(IllegalStateException.class, primera::reservarInsumos);
+        primera.expirar();
+        verificar(primera.estado() == EstadoSolicitud.ACEPTADA && lote.consultarStock() == 4, "Reserva aceptada");
+        primera.confirmarEntrega(d.donante);
+        falla(IllegalStateException.class, () -> primera.confirmarEntrega(d.donante));
+        verificar(primera.estado() == EstadoSolicitud.ENTREGADA && lote.consultarStock() == 4, "Reserva entregada");
+
+        d.donante.editarInsumo(lote.idInsumo(), "Lentejas", "Abarrotes", 10, "kg");
+        Solicitud rechazo = d.confirmar(seis);
+        d.app.rechazarSolicitud(rechazo, d.donante);
+        falla(IllegalStateException.class, () -> rechazo.rechazar(d.donante));
+        verificar(lote.consultarStock() == 10 && rechazo.estadoChat() == null
+                && d.notificaciones.ultimoEvento().equals("rechazada"), "Rechazo libera una vez");
+
+        RelojPruebas reloj = new RelojPruebas();
+        Solicitud vencida = new Solicitud(d.beneficiario, d.donante, Map.of(lote, 6.0), reloj);
+        avisos = d.notificaciones.eventos.size();
+        reloj.instante = reloj.instante.plus(24, ChronoUnit.HOURS);
+        d.app.consultarOfertasCercanas(d.idBeneficiario(), null);
+        verificar(lote.consultarStock() == 10, "La consulta libera reservas vencidas");
+        vencida.expirar();
+        d.donante.insumosOfertables(null);
+        verificar(vencida.estado() == EstadoSolicitud.EXPIRADA && lote.consultarStock() == 10
+                && d.notificaciones.eventos.size() == avisos, "Expiración idempotente y silenciosa");
+
+        Solicitud retirada = d.confirmar(seis);
+        avisos = d.notificaciones.eventos.size();
+        d.donante.retirarInsumo(lote.idInsumo());
+        retirada.cancelar(d.beneficiario);
+        falla(IllegalStateException.class, () -> retirada.cancelar(d.beneficiario));
+        verificar(lote.consultarStock() == 10 && !d.donante.insumosOfertables(null).contains(lote)
+                && !d.donante.solicitudesRecibidas().contains(retirada)
+                && !d.beneficiario.solicitudesRealizadas().contains(retirada)
+                && retirada.detalles().get(0).nombreInsumo().equals("Lentejas")
+                && d.notificaciones.eventos.size() == avisos, "Cancelación restituye stock retirado");
+
+        Insumo fallo = new Insumo("Prueba de reversión", "Prueba", 1, "kg") {
+            @Override
+            void reservarStock(double cantidad) {
+                verificar(decimal.consultarStock() == 0.1, "El primer detalle ya se reservó");
+                throw new IllegalStateException("Fallo simulado en el segundo detalle");
+            }
+        };
+        @SuppressWarnings("unchecked")
+        List<Insumo> publicados = (List<Insumo>) interno(d.donante, "insumos");
+        publicados.add(fallo);
+        Map<Integer, Double> mezcla = new LinkedHashMap<>();
+        mezcla.put(decimal.idInsumo(), 0.2);
+        mezcla.put(fallo.idInsumo(), 1.0);
+        int recibidas = interno(d.donante, "solicitudesRecibidas").size();
+        int realizadas = interno(d.beneficiario, "solicitudesRealizadas").size();
+        for (int intento = 0; intento < 3; intento++) {
+            falla(IllegalStateException.class, () -> d.confirmar(mezcla));
+            verificar(decimal.consultarStock() == 0.3 && fallo.consultarStock() == 1,
+                    "Reversión decimal exacta");
+        }
+        verificar(interno(d.donante, "solicitudesRecibidas").size() == recibidas
+                && interno(d.beneficiario, "solicitudesRealizadas").size() == realizadas
+                && d.notificaciones.eventos.size() == avisos, "Reserva fallida sin registros ni avisos");
     }
 
     private static void probarEstados(Datos d) throws ReflectiveOperationException {
@@ -197,7 +258,7 @@ public class PruebasRecolectApp {
         expirada.expirar();
         verificar(expirada.estado() == EstadoSolicitud.EXPIRADA && expirada.estadoChat() == null,
                 "Expiración en el instante límite");
-        verificar(d.notificaciones.eventos.size() == avisos && d.arroz.consultarStock() == 49,
+        verificar(d.notificaciones.eventos.size() == avisos && d.arroz.consultarStock() == 47,
                 "Rechazo, cancelación y expiración sin descuento adicional");
         verificar(interno(d.beneficiario, "solicitudesRealizadas").containsAll(List.of(cancelada, expirada))
                 && interno(d.donante, "solicitudesRecibidas").containsAll(List.of(cancelada, expirada)),

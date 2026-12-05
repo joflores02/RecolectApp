@@ -5,6 +5,7 @@ public class DetalleSolicitud {
     private final String nombreInsumo;
     private final String unidadMedida;
     private final Insumo insumo;
+    private boolean reservado;
 
     DetalleSolicitud(Insumo i, double cantidad) {
         if (i == null || !Double.isFinite(cantidad) || cantidad <= 0) {
@@ -24,11 +25,29 @@ public class DetalleSolicitud {
     }
 
     void reservar() {
+        if (reservado) {
+            throw new IllegalStateException("Detalle ya reservado");
+        }
         insumo.reservarStock(cantidadSolicitada);
+        reservado = true;
+    }
+
+    void consolidar() {
+        exigirReserva();
+        insumo.consolidarReserva(cantidadSolicitada);
+        reservado = false;
     }
 
     void liberar() {
+        exigirReserva();
         insumo.liberarStock(cantidadSolicitada);
+        reservado = false;
+    }
+
+    private void exigirReserva() {
+        if (!reservado) {
+            throw new IllegalStateException("El detalle no tiene una reserva activa");
+        }
     }
 
     double cantidadSolicitada() {

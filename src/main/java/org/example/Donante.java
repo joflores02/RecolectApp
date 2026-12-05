@@ -25,11 +25,17 @@ public class Donante extends Usuario {
         return distanciaA(lat, lon) <= radio;
     }
 
+    void actualizarExpiraciones() {
+        solicitudesRecibidas.forEach(Solicitud::expirar);
+    }
+
     List<Insumo> insumosOfertables(String tipo) {
+        actualizarExpiraciones();
         return insumos.stream().filter(insumo -> insumo.esOfertable(tipo)).toList();
     }
 
     Map.Entry<Insumo, ResultadoItem> insumoSolicitable(int idInsumo, double cantidad) {
+        actualizarExpiraciones();
         Insumo insumo = buscarInsumo(idInsumo);
         return new SimpleImmutableEntry<>(insumo,
                 insumo == null ? ResultadoItem.NO_DISPONIBLE : insumo.admite(cantidad));
